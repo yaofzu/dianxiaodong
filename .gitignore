@@ -1,0 +1,24 @@
+# Dependencies and local tooling
+node_modules/
+.sites-runtime/
+.openai/
+.codex/
+.agents/
+.aws/
+.env
+.env.*
+!.env.example
+*.log
+*.pem
+*.key
+.DS_Store
+Thumbs.db
+
+# Local browser exports, captures and delivery archives
+电小懂-原型数据-*.json
+exports/
+backups/
+screenshots/
+*.zip
+*.tar
+*.tar.gz
