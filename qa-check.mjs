@@ -29,9 +29,9 @@ function harness(storage=new Map()){
   const get=selector=>{if(!nodes.has(selector))nodes.set(selector,new Element(selector));return nodes.get(selector);};
   document={querySelector:get,querySelectorAll:()=>[],documentElement:new Element(),activeElement:null,title:'',addEventListener:(name,fn)=>listeners.set(name,fn),contains:()=>true,createElement:()=>new Element()};
   class FormDataStub {constructor(form){this.entries=Object.entries(form._data||{});}[Symbol.iterator](){return this.entries[Symbol.iterator]();}}
-  const ctx={console,document,localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},navigator:{},FormData:FormDataStub,Blob,URL,Date,setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),setInterval:()=>++timerId,clearInterval(){}};
+  const ctx={console,document,localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},navigator:{},FormData:FormDataStub,Blob,URL,URLSearchParams,Date,setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),setInterval:()=>++timerId,clearInterval(){}};
   ctx.window=ctx;ctx.addEventListener=()=>{};vm.createContext(ctx);
-  vm.runInContext(read('content.js'),ctx);vm.runInContext(read('guides.js'),ctx);vm.runInContext(read('artwork.js'),ctx);
+  for(const file of ['content.js','guides.js','guide-media.js','artwork.js'])vm.runInContext(read(file),ctx);
   const source=read('app.js'),closing=source.lastIndexOf('})();');assert(closing>0);
   const expose=`\nwindow.__qa={get db(){return db;},get stack(){return modalStack;},state,actions,render,navigate,homePage,communityPage,servicePage,profilePage,search,searchResults,showIssue,showTutorial,showPost,bookMaster,masterDetail,bookingFields,confirmBooking,createOrder,showOrders,showOrder,showCamera,showRecognition,addDevice,showAI,sendChat,editor,editorMarkup,validArray,validatedData,save,closeAll,backModal};\n`;
   vm.runInContext(source.slice(0,closing)+expose+source.slice(closing),ctx);
@@ -61,28 +61,54 @@ check('problem recognition saves symptoms, shows the record and continues to ser
 check('community publish/comment/like/favorite and chat',()=>{q.actions.publish();h.submit('publish',{id:'',title:'离线集成检查帖子',body:'今天整理了冰箱。',category:'经验',cover:'fridge'});const p=q.db.posts[0];assert.equal(p.own,true);q.showPost(p.id);h.submit('comment',{id:p.id,text:'测试评论'});assert.equal(p.comments.length,1);const socialButton={dataset:{id:p.id,action:'like'},classList:{toggle(){}}};q.actions.like(socialButton);assert(q.db.likes.includes(p.id));socialButton.dataset.action='favorite';q.actions.favorite(socialButton);assert(q.db.favorites.includes(p.id));q.closeAll();q.showAI();assert.equal(q.sendChat('冰箱不制冷怎么办'),true);h.runTimers(650);assert.equal(q.db.chat.length,2);assert.equal(q.db.chat[1].role,'assistant');q.closeAll();});
 check('reload validates and restores saved state including observed problem',()=>{q.save();const reloaded=harness(h.storage);assert.equal(reloaded.api.db.devices.length,q.db.devices.length);assert.equal(reloaded.api.db.orders.length,2);assert.equal(reloaded.api.db.posts[0].title,'离线集成检查帖子');assert.equal(reloaded.api.db.devices[0].room,'开放式厨房');assert.equal(reloaded.api.db.devices.at(-1).observedProblem,'面板提示异常，运行时有异响');});
 
-check('all built-in guides have categorized illustrations and playable MP4 files',()=>{
-  const fresh=harness();
-  const {api}=fresh;
-  const all=api.db.devices.flatMap(device=>[...device.issues,...device.tutorials]);
+check('every built-in guide renders credited real photos and a playable video entry',()=>{
+  const {api,ctx,get}=harness();
+  const {guides,photos,videos}=ctx.GUIDE_MEDIA;
+  const all=api.db.devices.flatMap(device=>[
+    ...device.issues.map(item=>[item,api.showIssue]),
+    ...device.tutorials.map(item=>[item,api.showTutorial])
+  ]);
   assert.equal(all.length,21);
-  for(const item of all){
-    const video=readVideo(item.guideKey);
-    assert.equal(video.subarray(4,8).toString(),'ftyp');
-    assert(video.indexOf(Buffer.from('avc1'))>=0);
-    item.steps.forEach((_,i)=>assert(fs.existsSync(path.join(base,'media',item.guideKey+'-'+(i+1)+'.webp'))));
+  for(const [item,open] of all){
+    const media=guides[item.guideKey];
+    const video=videos[media.video];
+    open(item.id);
+    const html=api.stack.at(-1).html;
+    assert.match(html,/实拍视频/);
+    assert(html.includes(video.url));
+    const figures=Object.entries(media.photos);
+    assert(figures.length>0);
+    for(const [step,name] of figures){
+      assert(Number(step)>=1&&Number(step)<=item.steps.length);
+      assert(html.includes(photos[name].url));
+      assert(html.includes(`src="media/photos/${name}.webp"`));
+      assert.equal(fs.readFileSync(path.join(base,'media','photos',name+'.webp')).subarray(8,12).toString(),'WEBP');
+    }
+    if(video.file){
+      const clip=fs.readFileSync(path.join(base,'media','footage',video.file+'.mp4'));
+      assert.equal(clip.subarray(4,8).toString(),'ftyp');
+      assert(clip.includes(Buffer.from('avc1')));
+      assert(html.includes(`src="media/footage/${video.file}.mp4"`));
+      assert(fs.existsSync(path.join(base,'media','footage',video.file+'.webp')));
+    }else{
+      assert.doesNotMatch(html,/<iframe\b/);
+      assert.match(html,/data-action="play-guide-video"/);
+      const player=get('.guide-player');
+      api.actions['play-guide-video']({dataset:{video:media.video},closest:()=>player});
+      assert.match(player.innerHTML,/https:\/\/player\.bilibili\.com\/player\.html/);
+      assert(player.innerHTML.includes(`bvid=${video.bvid}&amp;cid=${video.cid}`));
+    }
+    api.closeAll();
   }
   assert.match(api.homePage(),/制冷与温控/);
   assert.match(api.homePage(),/门体与密封/);
   assert.doesNotMatch(api.homePage(),/4 步排查/);
   api.showTutorial('fridge-temp');
   const tutorial=api.stack.at(-1).html;
-  assert.match(tutorial,/fridge-temp\.mp4/);
-  assert.match(tutorial,/fridge-temp-4\.webp/);
+  assert.match(tutorial,/面板示范/);
   assert.match(tutorial,/4℃、冷冻 -18℃/);
   assert.doesNotMatch(tutorial,/说明书/);
 });
-function readVideo(key){return fs.readFileSync(path.join(base,'media',key+'.mp4'));}
 
 check('same-model feed and posts with associated appliances',()=>{
   const fresh=harness(), {api}=fresh;

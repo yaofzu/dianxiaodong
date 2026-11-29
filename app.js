@@ -153,21 +153,53 @@ function addHistory(type,id){db.history=db.history.filter(h=>h.id!==id);db.histo
 function findContent(kind,id){for(const d of db.devices){const item=d[kind].find(v=>v.id===id);if(item)return {d,item};}return null;}
 function favoriteButton(id){return btn('favorite',`${I('bookmark')}${db.favorites.includes(id)?'已收藏':'收藏'}`,`secondary-btn ${db.favorites.includes(id)?'active':''}`,`data-id="${esc(id)}"`);}
 function guideVisual(item,index){
-  const guide=guideFor(item.guideKey);
-  if(!guide?.steps[index])return '';
-  const src=`media/${item.guideKey}-${index+1}.webp`;
-  return `<img class="guide-visual" src="${src}" loading="lazy" alt="${esc(guide.steps[index][0])}的部位示意图" width="672" height="222">`;
+  const {guides,photos}=window.GUIDE_MEDIA;
+  const key=guides[item.guideKey]?.photos?.[index+1];
+  const photo=photos[key];
+  if(!photo)return '';
+  return `<figure class="guide-photo">
+    <img class="guide-visual" src="media/photos/${esc(key)}.webp" loading="lazy" alt="${esc(photo.title)}">
+    <figcaption>${esc(photo.title)}
+      <span><a href="${esc(photo.url)}" target="_blank" rel="noopener noreferrer">${esc(photo.credit||'图片来源')}</a>
+      ${photo.license?` · <a href="${esc(photo.license)}" target="_blank" rel="noopener noreferrer">CC BY 3.0</a>`:''}</span>
+    </figcaption>
+  </figure>`;
 }
 function guideVideo(item){
-  if(!guideFor(item.guideKey))return '';
-  const path=`media/${item.guideKey}`;
+  const {guides,videos,photos}=window.GUIDE_MEDIA;
+  const media=guides[item.guideKey];
+  const video=videos[media?.video];
+  if(!video)return '';
+  const related=videos[media.relatedVideo]||media.related;
+  const preview=Object.values(media.photos)[0];
+  const player=video.file
+    ? `<video class="guide-video" controls playsinline preload="none" poster="media/footage/${esc(video.file)}.webp" aria-label="${esc(video.title)}">
+        <source src="media/footage/${esc(video.file)}.mp4" type="video/mp4">
+        当前浏览器无法播放，请打开原视频。
+      </video>`
+    : `<div class="guide-player">
+        ${btn('play-guide-video',`<img src="media/photos/${esc(preview)}.webp" alt="" aria-hidden="true">
+        <span class="guide-play-label">${I('play')}播放视频</span>`,'guide-video guide-video-button',`data-video="${esc(media.video)}" aria-label="播放：${esc(video.title)}" aria-description="封面为实拍部位参考：${esc(photos[preview].title)}"`)}
+      </div>`;
   return `<section class="guide-video-section" aria-labelledby="guide-video-title">
-    <h4 id="guide-video-title">视频演示</h4>
-    <video class="guide-video" controls playsinline preload="none" poster="${path}-1.webp" aria-label="${esc(item.title)}视频演示">
-      <source src="${path}.mp4" type="video/mp4">
-      浏览器无法播放，可直接查看下方图文步骤。
-    </video>
+    <h4 id="guide-video-title">实拍视频</h4>
+    ${player}
+    <div class="guide-video-caption"><strong>${esc(video.title)}</strong><p>${esc(video.note)}</p></div>
+    <div class="guide-media-links">
+      <a href="${esc(video.url)}" target="_blank" rel="noopener noreferrer">原视频 · ${esc(video.owner)}</a>
+      ${related?`<a href="${esc(related.url)}" target="_blank" rel="noopener noreferrer">${esc(related.title)} ↗</a>`:''}
+    </div>
   </section>`;
+}
+function playGuideVideo(button){
+  const video=window.GUIDE_MEDIA.videos[button.dataset.video];
+  if(!video?.bvid)return;
+  const player=button.closest('.guide-player');
+  if(!player)return;
+  const src=new URL('https://player.bilibili.com/player.html');
+  src.search=new URLSearchParams({bvid:video.bvid,cid:video.cid,page:'1',autoplay:'1',danmaku:'0'});
+  player.innerHTML=`<iframe class="guide-video" src="${esc(src.href)}" title="${esc(video.title)}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
+  player.querySelector('iframe').focus();
 }
 function showGuide(kind,id){
   const found=findContent(kind,id);
@@ -409,6 +441,7 @@ function reset(){showModal('恢复初始演示',`<p>恢复后，将清除当前�
 async function imageFile(file){if(!file?.type.startsWith('image/'))throw Error('请选择图片文件');if(file.size>20*1024*1024)throw Error('请选择小于20MB的图片');const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{const canvas=document.createElement('canvas'),ratio=Math.min(1,900/Math.max(img.width,img.height));canvas.width=img.width*ratio;canvas.height=img.height*ratio;canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);resolve(canvas.toDataURL('image/jpeg',.75));};img.onerror=()=>reject(Error('这张图片暂时无法读取，请换一张 JPG 或 PNG'));img.src=data;});}
 function refreshSocial(button,id){const isPost=!!db.posts.find(v=>v.id===id);if(isPost){const p=db.posts.find(v=>v.id===id);if(button.dataset.action==='like')button.innerHTML=I('heart')+(p.likes+(db.likes.includes(id)?1:0));else button.innerHTML=I('bookmark')+(db.favorites.includes(id)?'已收藏':'收藏');button.classList.toggle('active',button.dataset.action==='like'?db.likes.includes(id):db.favorites.includes(id));}else button.innerHTML=I('bookmark')+(db.favorites.includes(id)?'已收藏':'收藏');render(true);}
 const actions={
+'play-guide-video':playGuideVideo,
 nav:b=>navigate(b.dataset.page),camera:showCamera,'next-device':()=>{state.index=(state.index+1)%db.devices.length;render(true);},'previous-device':()=>{state.index=(state.index+db.devices.length-1)%db.devices.length;render(true);},'select-device':b=>{state.index=+b.dataset.index;render(true);},mode:b=>{state.mode=b.dataset.mode;render(true);},'device-detail':b=>deviceDetail(b.dataset.id||current().id),issue:b=>showIssue(b.dataset.id),tutorial:b=>showTutorial(b.dataset.id),ai:b=>showAI(b.dataset.guideId),messages,care,'modal-back':backModal,resolved:()=>{toast('太好了！已记录这次排查');backModal();},'issue-service':b=>{state.booking.device=b.dataset.device;state.booking.reason=b.dataset.reason;navigate('service');},'issue-help':b=>publishPost(`求助：${b.dataset.reason}`,'',b.dataset.device),'community-tab':b=>{state.communityTab=b.dataset.value;state.category='全部';if(state.communityTab==='同款'&&!state.sameModelDevice)state.sameModelDevice=current().id;render();},category:b=>{state.category=b.dataset.value;render(true);},post:b=>showPost(b.dataset.id),publish:()=>publishPost(),'edit-post':b=>publishPost('',b.dataset.id),follow:b=>{const a=b.dataset.author;db.following.includes(a)?db.following=db.following.filter(v=>v!==a):db.following.push(a);save();b.textContent=db.following.includes(a)?'已关注':'+ 关注';render(true);},like:b=>{const id=b.dataset.id;db.likes.includes(id)?db.likes=db.likes.filter(v=>v!==id):db.likes.push(id);save();refreshSocial(b,id);},favorite:b=>{const id=b.dataset.id;db.favorites.includes(id)?db.favorites=db.favorites.filter(v=>v!==id):db.favorites.push(id);save();refreshSocial(b,id);},'focus-comment':()=>$('#comment-input')?.focus(),'community-search':()=>showModal('搜索社区',`<div class="search-box small-search">${I('search')}<input id="community-query" aria-label="搜索社区内容" placeholder="搜索经验、问题或分享者"></div><div id="community-results">${empty('发现生活里的好经验','输入关键词开始搜索。')}</div>`),'master-sort':b=>{state.masterSort=b.dataset.value;render(true);},master:b=>masterDetail(b.dataset.id),'book-master':b=>bookMaster(b.dataset.id),'select-slot':b=>{state.booking.slot=b.dataset.slot;$$('.slot-grid button').forEach(v=>v.classList.toggle('active',v===b));},'contact-master':b=>openMasterChat(b.dataset.id),'switch-master-role':b=>openMasterChat(b.dataset.id,b.dataset.role,true),'map-master':b=>{state.selectedMaster=b.dataset.id;$('#map-markers').innerHTML=mapMarkers();$('#map-selection').hidden=false;$('#map-selection').innerHTML=mapSelection();},'map-live':toggleMap,locate,'create-order':createOrder,orders:b=>showOrders(b.dataset.filter),'order-detail':b=>showOrder(b.dataset.id),'cancel-order':b=>showModal('取消演示预约',`<p>确认取消这次预约吗？取消后会保留订单记录。</p>${btn('confirm-cancel','确认取消','primary-btn',`data-id="${esc(b.dataset.id)}"`)}`),'confirm-cancel':b=>{db.orders.find(v=>v.id===b.dataset.id).status='已取消';save();closeAll();showOrder(b.dataset.id);render(true);toast('演示预约已取消');},'go-service':()=>navigate('service'),'camera-mode':b=>{stopCamera();state.cameraMode=b.dataset.value;refreshCamera();},'enable-camera':enableCamera,shutter,album:()=>$('#camera-file')?.click(),'manual-device':showRecognition,'chat-suggest':b=>sendChat(b.dataset.value),collection,'device-list':deviceList,'edit-device':b=>editDevice(b.dataset.id),'open-device':b=>{state.index=db.devices.findIndex(v=>v.id===b.dataset.id);navigate('home');},'delete-device':b=>showModal('移除电器',`<p>确认从“我的电器”移除这台设备？已创建的预约记录仍会保留。</p>${btn('confirm-delete-device','确认移除','danger-btn',`data-id="${esc(b.dataset.id)}"`)}`),'confirm-delete-device':b=>{if(db.devices.length<2)return;db.devices=db.devices.filter(d=>d.id!==b.dataset.id);state.index=0;state.booking.device=db.devices[0].id;save();closeAll();render(true);toast('已移除电器');},'edit-profile':editProfile,address,settings,help:()=>showModal('帮助与反馈',`<h3 class="detail-heading">很高兴，听到你的想法</h3><p class="detail-sub">这是电小懂的第一版交互原型。你可以体验完整流程，也可以直接修改示例内容。</p><form data-form="feedback"><label class="edit-field">你的建议<textarea name="text" placeholder="你希望新增或调整什么？" required></textarea></label><button class="primary-btn">保存我的建议</button></form><p class="helper-text">建议仅保存在当前浏览器，可随数据一起导出。</p>`),'my-posts':()=>{const posts=db.posts.filter(p=>p.own);showModal('我的帖子',posts.length?`<div class="masonry">${posts.map(postCard).join('')}</div>`:empty('你的生活经验，也值得被分享','记录一个小妙招，或向大家提个问题。','publish','发布第一篇帖子'));},editor,'editor-tab':b=>{state.editorTab=b.dataset.value;modalStack.at(-1).html=editorMarkup();paintModal();},export:exportData,import:()=>$('#import-file').click(),reset,'confirm-reset':()=>{db=defaultData();resetTransientState();save();navigate('home');toast('已恢复初始演示');},'search-keyword':b=>{$('#modal-search-input').value=b.dataset.value;$('#search-results').innerHTML=searchResults(b.dataset.value);}
 };
 document.addEventListener('click',event=>{
