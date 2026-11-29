@@ -31,7 +31,7 @@ function harness(storage=new Map()){
   class FormDataStub {constructor(form){this.entries=Object.entries(form._data||{});}[Symbol.iterator](){return this.entries[Symbol.iterator]();}}
   const ctx={console,document,localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},navigator:{},FormData:FormDataStub,Blob,URL,Date,setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),setInterval:()=>++timerId,clearInterval(){}};
   ctx.window=ctx;ctx.addEventListener=()=>{};vm.createContext(ctx);
-  vm.runInContext(read('content.js'),ctx);vm.runInContext(read('artwork.js'),ctx);
+  vm.runInContext(read('content.js'),ctx);vm.runInContext(read('guides.js'),ctx);vm.runInContext(read('artwork.js'),ctx);
   const source=read('app.js'),closing=source.lastIndexOf('})();');assert(closing>0);
   const expose=`\nwindow.__qa={get db(){return db;},get stack(){return modalStack;},state,actions,render,navigate,homePage,communityPage,servicePage,profilePage,search,searchResults,showIssue,showTutorial,showPost,bookMaster,masterDetail,bookingFields,confirmBooking,createOrder,showOrders,showOrder,showCamera,showRecognition,addDevice,showAI,sendChat,editor,editorMarkup,validArray,validatedData,save,closeAll,backModal};\n`;
   vm.runInContext(source.slice(0,closing)+expose+source.slice(closing),ctx);
@@ -42,7 +42,7 @@ function harness(storage=new Map()){
 }
 
 const h=harness(),q=h.api;
-check('default render and four destinations',()=>{assert.match(h.get('#screen').innerHTML,/家电小事/);assert.match(h.get('#nav').innerHTML,/拍照识别/);for(const p of ['community','service','profile','home']){q.navigate(p);assert(h.get('#screen').innerHTML.length>1000);}});
+check('default render and four destinations',()=>{assert.match(h.get('#screen').innerHTML,/我的电器/);assert.match(h.get('#nav').innerHTML,/拍照识别/);assert.match(h.get('#float-layer').innerHTML,/xiaodong-avatar\.jpg/);for(const p of ['community','service','profile','home']){q.navigate(p);assert(h.get('#screen').innerHTML.length>1000);}assert.match(q.profilePage(),/懂懂号 102867/);});
 check('search and device switching',()=>{assert.match(q.searchResults('BCD-218'),/海尔双门冰箱/);assert.match(q.searchResults('不制冷'),/fridge-cooling/);q.actions['next-device']();assert.equal(q.state.index,1);assert.match(h.get('#screen').innerHTML,/KFR-35GW/);q.actions['previous-device']();assert.equal(q.state.index,0);});
 check('issue and tutorial modals',()=>{q.showIssue(q.db.devices[0].issues[0].id);assert.equal(q.stack.at(-1).title,'故障排查');assert.match(q.stack.at(-1).html,/step-check/);q.closeAll();q.showTutorial(q.db.devices[1].tutorials[0].id);assert.match(q.stack.at(-1).html,/滤网清洁/);q.closeAll();});
 // Format-only synthetic input used inside the offline test harness, never a contact number.
@@ -60,5 +60,79 @@ check('direct booking stops when no owned appliance is compatible',()=>{q.closeA
 check('problem recognition saves symptoms, shows the record and continues to service',()=>{q.closeAll();q.state.cameraMode='问题识别';const symptom='面板提示异常，运行时有异响';q.addDevice(h.form({type:'laundry',name:'带问题记录的洗衣机',model:'TEST-OBSERVED',brand:'演示品牌',room:'阳台',symptom}));const device=q.db.devices.at(-1);assert.equal(device.observedProblem,symptom);assert.equal(q.state.booking.device,device.id);assert.equal(q.state.booking.reason,symptom);assert.equal(q.stack.at(-1).title,'现象已记录');assert.match(q.stack.at(-1).html,/并非故障诊断/);assert.match(q.stack.at(-1).html,/查看排查内容/);assert.match(q.stack.at(-1).html,/data-action="issue-service"/);q.actions['open-device']({dataset:{id:device.id}});assert.equal(q.state.page,'home');assert.equal(q.state.mode,'issues');assert.equal(q.db.devices[q.state.index].id,device.id);q.actions['device-detail']({dataset:{id:device.id}});assert.match(q.stack.at(-1).html,/识别时记录的问题/);assert(q.stack.at(-1).html.includes(symptom));q.actions['issue-service']({dataset:{device:device.id,reason:symptom}});assert.equal(q.state.page,'service');assert.equal(q.state.booking.reason,symptom);assert.equal(q.state.booking.device,device.id);q.state.cameraMode='电器识别';q.validatedData(q.db);});
 check('community publish/comment/like/favorite and chat',()=>{q.actions.publish();h.submit('publish',{id:'',title:'离线集成检查帖子',body:'今天整理了冰箱。',category:'经验',cover:'fridge'});const p=q.db.posts[0];assert.equal(p.own,true);q.showPost(p.id);h.submit('comment',{id:p.id,text:'测试评论'});assert.equal(p.comments.length,1);const socialButton={dataset:{id:p.id,action:'like'},classList:{toggle(){}}};q.actions.like(socialButton);assert(q.db.likes.includes(p.id));socialButton.dataset.action='favorite';q.actions.favorite(socialButton);assert(q.db.favorites.includes(p.id));q.closeAll();q.showAI();assert.equal(q.sendChat('冰箱不制冷怎么办'),true);h.runTimers(650);assert.equal(q.db.chat.length,2);assert.equal(q.db.chat[1].role,'assistant');q.closeAll();});
 check('reload validates and restores saved state including observed problem',()=>{q.save();const reloaded=harness(h.storage);assert.equal(reloaded.api.db.devices.length,q.db.devices.length);assert.equal(reloaded.api.db.orders.length,2);assert.equal(reloaded.api.db.posts[0].title,'离线集成检查帖子');assert.equal(reloaded.api.db.devices[0].room,'开放式厨房');assert.equal(reloaded.api.db.devices.at(-1).observedProblem,'面板提示异常，运行时有异响');});
+
+check('all built-in guides have categorized illustrations and playable MP4 files',()=>{
+  const fresh=harness();
+  const {api}=fresh;
+  const all=api.db.devices.flatMap(device=>[...device.issues,...device.tutorials]);
+  assert.equal(all.length,21);
+  for(const item of all){
+    const video=readVideo(item.guideKey);
+    assert.equal(video.subarray(4,8).toString(),'ftyp');
+    assert(video.indexOf(Buffer.from('avc1'))>=0);
+    item.steps.forEach((_,i)=>assert(fs.existsSync(path.join(base,'media',item.guideKey+'-'+(i+1)+'.webp'))));
+  }
+  assert.match(api.homePage(),/制冷与温控/);
+  assert.match(api.homePage(),/门体与密封/);
+  assert.doesNotMatch(api.homePage(),/4 步排查/);
+  api.showTutorial('fridge-temp');
+  const tutorial=api.stack.at(-1).html;
+  assert.match(tutorial,/fridge-temp\.mp4/);
+  assert.match(tutorial,/fridge-temp-4\.webp/);
+  assert.match(tutorial,/4℃、冷冻 -18℃/);
+  assert.doesNotMatch(tutorial,/说明书/);
+});
+function readVideo(key){return fs.readFileSync(path.join(base,'media',key+'.mp4'));}
+
+check('same-model feed and posts with associated appliances',()=>{
+  const fresh=harness(), {api}=fresh;
+  api.navigate('community');
+  api.actions['community-tab']({dataset:{value:'同款'}});
+  assert.match(api.communityPage(),/BCD-218STPS/);
+  assert.doesNotMatch(api.communityPage(),/第一次自己洗空调/);
+  api.state.sameModelDevice='ac-1';
+  assert.match(api.communityPage(),/第一次自己洗空调/);
+  api.actions.publish();
+  assert.match(api.stack.at(-1).html,/name="applianceId"/);
+  const device=api.db.devices.find(d=>d.id==='ac-1');
+  fresh.submit('publish',{title:'同款交流验证',body:'关于同款空调的使用经验',id:'',category:'经验',cover:'ac',applianceId:device.id});
+  assert.equal(api.db.posts[0].appliance.model,device.model);
+  assert.equal(api.state.communityTab,'同款');
+  assert.match(api.communityPage(),/同款交流验证/);
+  api.showPost(api.db.posts[0].id);
+  assert.match(api.stack.at(-1).html,/detail-appliance/);
+});
+
+check('two-way service chat receives demo and manually entered replies',()=>{
+  const fresh=harness(), {api}=fresh;
+  const id='master-1';
+  api.actions['contact-master']({dataset:{id}});
+  assert.match(api.stack.at(-1).html,/演示会话/);
+  fresh.submit('master-chat',{masterId:id,role:'user',text:'检测多少钱？'});
+  fresh.runTimers(850);
+  assert.equal(api.db.masterThreads[0].messages[0].role,'user');
+  assert.match(api.db.masterThreads[0].messages[1].text,/60 元/);
+  api.actions['switch-master-role']({dataset:{id,role:'master'}});
+  fresh.submit('master-chat',{masterId:id,role:'master',text:'请发一下冰箱型号。'});
+  api.actions['switch-master-role']({dataset:{id,role:'user'}});
+  assert.match(fresh.get('#master-chat-messages').innerHTML,/请发一下冰箱型号/);
+  assert.equal(harness(fresh.storage).api.db.masterThreads[0].messages.length,3);
+});
+
+check('previous browser data upgrades without overwriting user edits',()=>{
+  const fresh=harness(), {api,ctx}=fresh;
+  const legacy={...api.db,version:1,devices:JSON.parse(JSON.stringify(ctx.SEED_CONTENT.devices)),posts:JSON.parse(JSON.stringify(ctx.SEED_CONTENT.posts))};
+  legacy.config={...legacy.config,primary:'#187f74',ai:'AI 小董'};
+  legacy.profile={...legacy.profile,id:'DXD 775501'};
+  legacy.devices[0].tutorials[0].steps=['用户保留的自定义步骤'];
+  const updated=api.validatedData(legacy);
+  assert.equal(updated.version,2);
+  assert.equal(updated.config.primary,'#1769dc');
+  assert.equal(updated.config.ai,'小懂 AI');
+  assert.equal(updated.profile.id,'775501');
+  assert.equal(updated.devices[0].tutorials[0].steps[0],'用户保留的自定义步骤');
+  assert.match(updated.devices[0].tutorials[2].steps[1],/4℃/);
+  assert.equal(updated.posts[0].appliance.model,'BCD-218STPS');
+});
 
 console.log(JSON.stringify({status:'passed',checks:report.length,report},null,2));
